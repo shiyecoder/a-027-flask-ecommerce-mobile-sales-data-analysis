@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>登录 - 京东手机销售数据分析系统</title>
+    <link rel="stylesheet" href="/static/css/common.css">
+    <style>
+        /* 登录页面专用样式 */
+        body {
+            margin: 0; padding: 0;
+            min-height: 100vh;
+            display: flex; align-items: center; justify-content: center;
+            background: url('/static/img/login_bg.jpg') no-repeat center center fixed;
+            background-size: cover;
+            position: relative;
+        }
+        body::before {
+            content: ''; position: absolute; inset: 0;
+            background: linear-gradient(135deg, rgba(10,22,40,0.88) 0%, rgba(20,50,90,0.82) 50%, rgba(10,30,55,0.88) 100%);
+            z-index: 0;
+        }
+        .login-container {
+            position: relative; z-index: 1;
+            display: flex; width: 860px; min-height: 480px;
+            background: rgba(255,255,255,0.06);
+            backdrop-filter: blur(20px);
+            border-radius: 16px;
+            box-shadow: 0 25px 80px rgba(0,0,0,0.3);
+            border: 1px solid rgba(255,255,255,0.1);
+            overflow: hidden;
+        }
+        .login-left {
+            flex: 1; padding: 50px 40px;
+            display: flex; flex-direction: column; justify-content: center;
+            background: linear-gradient(180deg, rgba(26,115,232,0.15) 0%, rgba(26,115,232,0.05) 100%);
+            border-right: 1px solid rgba(255,255,255,0.08);
+        }
+        .login-left .brand-icon {
+            width: 48px; height: 48px; background: linear-gradient(135deg, #1a73e8, #4fc3f7);
+            border-radius: 12px; display: flex; align-items: center; justify-content: center;
+            margin-bottom: 24px; font-size: 24px; color: #fff;
+        }
+        .login-left h2 {
+            font-size: 24px; color: #fff; margin-bottom: 12px;
+            font-weight: 700; line-height: 1.3;
+        }
+        .login-left p {
+            font-size: 14px; color: rgba(255,255,255,0.55); line-height: 1.8;
+        }
+        .login-left .features {
+            margin-top: 30px;
+        }
+        .login-left .feature-item {
+            display: flex; align-items: center; gap: 10px;
+            color: rgba(255,255,255,0.65); font-size: 13px;
+            margin-bottom: 12px;
+        }
+        .login-left .feature-item .dot {
+            width: 6px; height: 6px; background: #4fc3f7;
+            border-radius: 50%; flex-shrink: 0;
+        }
+        .login-right {
+            width: 380px; padding: 50px 36px;
+            display: flex; flex-direction: column; justify-content: center;
+        }
+        .login-right h3 {
+            font-size: 22px; color: #fff; margin-bottom: 8px; font-weight: 600;
+        }
+        .login-right .subtitle {
+            font-size: 13px; color: rgba(255,255,255,0.45); margin-bottom: 32px;
+        }
+        .login-tabs {
+            display: flex; gap: 0; margin-bottom: 28px;
+            border-bottom: 1px solid rgba(255,255,255,0.12);
+        }
+        .login-tabs .tab {
+            flex: 1; text-align: center; padding: 10px 0;
+            font-size: 14px; color: rgba(255,255,255,0.5);
+            cursor: pointer; border-bottom: 2px solid transparent;
+            transition: all 0.3s;
+        }
+        .login-tabs .tab.active {
+            color: #fff; border-bottom-color: #1a73e8;
+        }
+        .form-field { margin-bottom: 18px; position: relative; }
+        .form-field label {
+            display: block; font-size: 12px; color: rgba(255,255,255,0.5);
+            margin-bottom: 6px; text-transform: uppercase; letter-spacing: 1px;
+        }
+        .form-field input {
+            width: 100%; height: 42px; background: rgba(255,255,255,0.07);
+            border: 1px solid rgba(255,255,255,0.12); border-radius: 6px;
+            padding: 0 14px; color: #fff; font-size: 14px;
+            outline: none; transition: all 0.3s;
+        }
+        .form-field input::placeholder { color: rgba(255,255,255,0.3); }
+        .form-field input:focus {
+            border-color: #1a73e8;
+            background: rgba(255,255,255,0.1);
+            box-shadow: 0 0 0 3px rgba(26,115,232,0.15);
+        }
+        .login-btn {
+            width: 100%; height: 44px; background: linear-gradient(135deg, #1a73e8, #1557b0);
+            border: none; border-radius: 6px; color: #fff;
+            font-size: 15px; font-weight: 600; cursor: pointer;
+            transition: all 0.3s; margin-top: 8px;
+        }
+        .login-btn:hover { background: linear-gradient(135deg, #1e7ef0, #1a73e8); transform: translateY(-1px); box-shadow: 0 6px 20px rgba(26,115,232,0.3); }
+        .login-btn:active { transform: translateY(0); }
+        .switch-text {
+            text-align: center; margin-top: 20px;
+            font-size: 13px; color: rgba(255,255,255,0.45);
+        }
+        .switch-text a { color: #4fc3f7; cursor: pointer; }
+        .switch-text a:hover { text-decoration: underline; }
+        .login-form, .register-form { display: none; }
+        .login-form.active, .register-form.active { display: block; }
+        .error-msg { color: #f87171; font-size: 12px; margin-top: 6px; display: none; }
+    </style>
+</head>
+<body>
+    <div class="login-container">
+        <!-- 左侧品牌信息 -->
+        <div class="login-left">
+            <div class="brand-icon">📊</div>
+            <h2>京东电商手机销售<br>数据分析系统</h2>
+            <p>基于Flask与ECharts构建的专业级数据分析平台，<br>助力电商销售决策与市场洞察。</p>
+            <div class="features">
+                <div class="feature-item"><span class="dot"></span>多维度销售数据可视化分析</div>
+                <div class="feature-item"><span class="dot"></span>9大品牌 · 48款机型全面覆盖</div>
+                <div class="feature-item"><span class="dot"></span>实时数据大屏动态展示</div>
+                <div class="feature-item"><span class="dot"></span>渠道·价格·趋势深度洞察</div>
+            </div>
+        </div>
+        <!-- 右侧登录/注册表单 -->
+        <div class="login-right">
+            <h3>欢迎使用</h3>
+            <p class="subtitle">请登录您的账号以继续</p>
+            <div class="login-tabs">
+                <div class="tab active" onclick="switchTab('login')">账号登录</div>
+                <div class="tab" onclick="switchTab('register')">注册账号</div>
+            </div>
+            <!-- 登录表单 -->
+            <form class="login-form active" id="loginForm" onsubmit="handleLogin(event)">
+                <div class="form-field">
+                    <label>用户名</label>
+                    <input type="text" id="loginUsername" placeholder="请输入用户名" required>
+                </div>
+                <div class="form-field">
+                    <label>密码</label>
+                    <input type="password" id="loginPassword" placeholder="请输入密码" required>
+                </div>
+                <div id="loginError" class="error-msg"></div>
+                <button type="submit" class="login-btn">登 录</button>
+                <div class="switch-text">还没有账号？<a onclick="switchTab('register')">立即注册</a></div>
+            </form>
+            <!-- 注册表单 -->
+            <form class="register-form" id="registerForm" onsubmit="handleRegister(event)">
+                <div class="form-field">
+                    <label>用户名</label>
+                    <input type="text" id="regUsername" placeholder="请输入用户名（至少3位）" required>
+                </div>
+                <div class="form-field">
+                    <label>昵称</label>
+                    <input type="text" id="regNickname" placeholder="请输入昵称（选填）">
+                </div>
+                <div class="form-field">
+                    <label>密码</label>
+                    <input type="password" id="regPassword" placeholder="请输入密码（至少6位）" required>
+                </div>
+                <div class="form-field">
+                    <label>确认密码</label>
+                    <input type="password" id="regPassword2" placeholder="请再次输入密码" required>
+                </div>
+                <div id="regError" class="error-msg"></div>
+                <button type="submit" class="login-btn">注 册</button>
+                <div class="switch-text">已有账号？<a onclick="switchTab('login')">返回登录</a></div>
+            </form>
+        </div>
+    </div>
+
+    <script src="/static/js/config.js"></script>
+    <script>
+        // 如果已登录则直接跳转
+        if (localStorage.getItem('token')) {
+            window.location.href = '/index.html';
+        }
+
+        /**
+         * 切换登录/注册标签页
+         */
+        function switchTab(tab) {
+            document.querySelectorAll('.login-tabs .tab').forEach((t, i) => {
+                t.classList.toggle('active', (tab === 'login' && i === 0) || (tab === 'register' && i === 1));
+            });
+            document.querySelector('.login-form').classList.toggle('active', tab === 'login');
+            document.querySelector('.register-form').classList.toggle('active', tab === 'register');
+        }
+
+        /**
+         * 处理登录提交
+         */
+        async function handleLogin(e) {
+            e.preventDefault();
+            const errorEl = document.getElementById('loginError');
+            errorEl.style.display = 'none';
+
+            const username = document.getElementById('loginUsername').value.trim();
+            const password = document.getElementById('loginPassword').value.trim();
+
+            if (!username || !password) {
+                errorEl.textContent = '请填写完整的登录信息';
+                errorEl.style.display = 'block';
+                return;
+            }
+
+            const res = await post('/auth/login', { username, password });
+            if (res && res.code === 200) {
+                localStorage.setItem('token', res.data.token);
+                localStorage.setItem('user', JSON.stringify(res.data.user));
+                window.location.href = '/index.html';
+            } else {
+                errorEl.textContent = res ? res.msg : '登录失败';
+                errorEl.style.display = 'block';
+            }
+        }
+
+        /**
+         * 处理注册提交
+         */
+        async function handleRegister(e) {
+            e.preventDefault();
+            const errorEl = document.getElementById('regError');
+            errorEl.style.display = 'none';
+
+            const username = document.getElementById('regUsername').value.trim();
+            const nickname = document.getElementById('regNickname').value.trim();
+            const password = document.getElementById('regPassword').value.trim();
+            const password2 = document.getElementById('regPassword2').value.trim();
+
+            if (!username || !password) {
+                errorEl.textContent = '请填写完整的注册信息';
+                errorEl.style.display = 'block';
+                return;
+            }
+            if (password !== password2) {
+                errorEl.textContent = '两次输入的密码不一致';
+                errorEl.style.display = 'block';
+                return;
+            }
+
+            const res = await post('/auth/register', { username, password, nickname });
+            if (res && res.code === 200) {
+                showMsg('注册成功，请登录');
+                switchTab('login');
+                document.getElementById('loginUsername').value = username;
+            } else {
+                errorEl.textContent = res ? res.msg : '注册失败';
+                errorEl.style.display = 'block';
+            }
+        }
+    </script>
+</body>
+</html>

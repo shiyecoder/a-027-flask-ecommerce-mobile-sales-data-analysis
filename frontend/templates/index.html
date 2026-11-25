@@ -1,0 +1,1133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>京东手机销售数据分析系统</title>
+    <link rel="stylesheet" href="/static/css/common.css">
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+</head>
+<body>
+<div class="admin-layout">
+    <!-- 侧边栏 -->
+    <div class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <h1>京东手机销售数据分析系统</h1>
+            <div class="subtitle">JD Phone Sales Analytics</div>
+        </div>
+        <div class="sidebar-menu" id="sidebarMenu"></div>
+    </div>
+
+    <!-- 主内容区 -->
+    <div class="main-content">
+        <!-- 顶部导航 -->
+        <div class="top-header">
+            <div class="user-info" id="userInfo" onclick="toggleDropdown()">
+                <div class="user-avatar" id="headerAvatar">
+                    <span id="avatarText"></span>
+                </div>
+                <span class="user-name" id="headerName"></span>
+                <span>▾</span>
+                <div class="user-dropdown" id="userDropdown">
+                    <a onclick="navigateTo('/profile')">个人中心</a>
+                    <div class="divider"></div>
+                    <a onclick="logout()">退出登录</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- 页面内容 -->
+        <div class="page-content" id="pageContent"></div>
+    </div>
+</div>
+
+<script src="/static/js/config.js"></script>
+<script>
+/**
+ * ============================
+ * 全局状态和路由管理
+ * ============================
+ */
+let currentPath = '/dashboard';
+let chartInstances = [];
+
+// 页面加载时检查登录状态
+(function init() {
+    const token = localStorage.getItem('token');
+    if (!token) { window.location.href = '/login.html'; return; }
+    loadUserInfo();
+    loadMenus();
+})();
+
+/**
+ * 加载并显示用户信息到顶部导航栏
+ */
+async function loadUserInfo() {
+    const res = await get('/auth/info');
+    if (res && res.code === 200) {
+        const user = res.data;
+        localStorage.setItem('user', JSON.stringify(user));
+        document.getElementById('headerName').textContent = user.nickname || user.username;
+        updateHeaderAvatar(user);
+    }
+}
+
+/**
+ * 更新顶部头像显示
+ */
+function updateHeaderAvatar(user) {
+    const container = document.getElementById('headerAvatar');
+    if (user.avatar) {
+        container.innerHTML = `<img src="${BASE_URL}${user.avatar}" alt="头像">`;
+    } else {
+        const name = user.nickname || user.username;
+        container.innerHTML = `<span>${name.charAt(0).toUpperCase()}</span>`;
+    }
+}
+
+/**
+ * 切换用户下拉菜单显示/隐藏
+ */
+function toggleDropdown() {
+    document.getElementById('userDropdown').classList.toggle('show');
+}
+document.addEventListener('click', (e) => {
+    if (!document.getElementById('userInfo').contains(e.target)) {
+        document.getElementById('userDropdown').classList.remove('show');
+    }
+});
+
+/**
+ * ============================
+ * 菜单管理
+ * ============================
+ */
+async function loadMenus() {
+    const res = await get('/menu/user_menus');
+    if (res && res.code === 200) {
+        renderSidebar(res.data);
+        // 默认进入首页
+        navigateTo('/dashboard');
+    }
+}
+
+/**
+ * 渲染侧边栏菜单（递归构建树形菜单）
+ */
+function renderSidebar(menus) {
+    const container = document.getElementById('sidebarMenu');
+    container.innerHTML = '';
+
+    menus.forEach(menu => {
+        // 隐藏菜单管理选项（根据需求12）
+        if (menu.path === '/menus') return;
+
+        const hasChildren = menu.children && menu.children.length > 0;
+
+        const item = document.createElement('div');
+        item.className = 'menu-item';
+        item.setAttribute('data-path', menu.path);
+        item.innerHTML = `
+            <span class="icon">${getMenuIcon(menu.icon)}</span>
+            <span>${menu.name}</span>
+            ${hasChildren ? '<span class="arrow">▸</span>' : ''}
+        `;
+
+        if (hasChildren) {
+            item.onclick = (e) => {
+                e.stopPropagation();
+                const subMenu = item.nextElementSibling;
+                if (subMenu) {
+                    subMenu.classList.toggle('open');
+                    item.querySelector('.arrow').classList.toggle('open');
+                }
+            };
+            container.appendChild(item);
+
+            const subMenu = document.createElement('div');
+            subMenu.className = 'sub-menu';
+            menu.children.forEach(child => {
+                // 隐藏菜单管理子项
+                if (child.path === '/menus') return;
+
+                const subItem = document.createElement('div');
+                subItem.className = 'menu-item';
+                subItem.setAttribute('data-path', child.path);
+                subItem.innerHTML = `<span class="icon">${getMenuIcon(child.icon)}</span><span>${child.name}</span>`;
+                subItem.onclick = (e) => { e.stopPropagation(); navigateTo(child.path); };
+                subMenu.appendChild(subItem);
+            });
+            container.appendChild(subMenu);
+        } else {
+            item.onclick = () => navigateTo(menu.path);
+            container.appendChild(item);
+        }
+    });
+}
+
+/**
+ * 菜单图标映射（将el-icon转为简单emoji图标）
+ */
+function getMenuIcon(icon) {
+    const map = {
+        'el-icon-s-home': '🏠', 'el-icon-s-data': '📋', 'el-icon-monitor': '🖥️',
+        'el-icon-s-tools': '⚙️', 'el-icon-data-line': '📈', 'el-icon-s-marketing': '📊',
+        'el-icon-pie-chart': '🔄', 'el-icon-user': '👤', 'el-icon-s-custom': '👥',
+        'el-icon-menu': '☰', 'el-icon-user-solid': '👤',
+    };
+    return map[icon] || '📄';
+}
+
+/**
+ * 页面导航路由
+ */
+function navigateTo(path) {
+    currentPath = path;
+
+    // 更新侧边栏高亮
+    document.querySelectorAll('.sidebar-menu .menu-item').forEach(el => {
+        el.classList.toggle('active', el.getAttribute('data-path') === path);
+    });
+
+    // 展开对应的父菜单
+    document.querySelectorAll('.sub-menu').forEach(sub => {
+        const hasActive = sub.querySelector('.menu-item.active');
+        if (hasActive) {
+            sub.classList.add('open');
+            const arrow = sub.previousElementSibling?.querySelector('.arrow');
+            if (arrow) arrow.classList.add('open');
+        }
+    });
+
+    // 销毁旧的ECharts实例
+    chartInstances.forEach(c => c.dispose());
+    chartInstances = [];
+
+    // 大屏页面切换深色模式
+    const isScreen = ['/screen1', '/screen2', '/screen3'].includes(path);
+    if (isScreen) { enterScreenMode(); } else { exitScreenMode(); }
+
+    // 根据路径加载对应页面
+    const pageMap = {
+        '/dashboard': renderDashboard,
+        '/sales': renderSales,
+        '/screen1': renderScreen1,
+        '/screen2': renderScreen2,
+        '/screen3': renderScreen3,
+        '/users': renderUsers,
+        '/roles': renderRoles,
+        '/menus': renderMenus,
+        '/profile': renderProfile,
+    };
+    const render = pageMap[path];
+    if (render) render();
+}
+
+/**
+ * 创建ECharts实例并注册到全局列表（方便销毁）
+ */
+function createChart(container) {
+    const chart = echarts.init(container);
+    chartInstances.push(chart);
+    return chart;
+}
+
+/**
+ * 显示确认弹窗
+ */
+function showConfirm(msg) {
+    return new Promise((resolve) => {
+        const overlay = document.createElement('div');
+        overlay.className = 'confirm-overlay';
+        overlay.innerHTML = `<div class="confirm-box"><div class="confirm-msg">${msg}</div><div class="confirm-btns"><button class="btn btn-default" id="confirmNo">取消</button><button class="btn btn-primary" id="confirmYes">确定</button></div></div>`;
+        document.body.appendChild(overlay);
+        overlay.querySelector('#confirmYes').onclick = () => { overlay.remove(); resolve(true); };
+        overlay.querySelector('#confirmNo').onclick = () => { overlay.remove(); resolve(false); };
+    });
+}
+
+/**
+ * 显示/隐藏弹窗
+ */
+function showModal(id) { document.getElementById(id).classList.add('show'); }
+function hideModal(id) { document.getElementById(id).classList.remove('show'); }
+
+/**
+ * 生成分页HTML
+ */
+function renderPagination(total, page, pageSize, onPageChange) {
+    const totalPages = Math.ceil(total / pageSize);
+    let html = `<div class="pagination"><span class="page-info">共 ${total} 条，第 ${page}/${totalPages} 页</span>`;
+    html += `<button ${page <= 1 ? 'disabled' : ''} onclick="${onPageChange}(${page - 1})">上一页</button>`;
+
+    const start = Math.max(1, page - 2);
+    const end = Math.min(totalPages, page + 2);
+    for (let i = start; i <= end; i++) {
+        html += `<button class="${i === page ? 'active' : ''}" onclick="${onPageChange}(${i})">${i}</button>`;
+    }
+
+    html += `<button ${page >= totalPages ? 'disabled' : ''} onclick="${onPageChange}(${page + 1})">下一页</button></div>`;
+    return html;
+}
+
+
+/**
+ * ============================
+ * 页面1：仪表盘首页（7个图表）
+ * ============================
+ */
+async function renderDashboard() {
+    const content = document.getElementById('pageContent');
+    content.innerHTML = `
+        <div class="dashboard-wrap">
+            <div class="overview-cards" id="overviewCards"></div>
+            <div class="chart-grid">
+                <div class="chart-card"><div class="chart-title">各品牌销量排名</div><div class="chart-box" id="chart1"></div></div>
+                <div class="chart-card"><div class="chart-title">品牌销售额占比</div><div class="chart-box" id="chart2"></div></div>
+                <div class="chart-card"><div class="chart-title">月度销售趋势</div><div class="chart-box" id="chart3"></div></div>
+                <div class="chart-card"><div class="chart-title">价格区间分布</div><div class="chart-box" id="chart4"></div></div>
+                <div class="chart-card"><div class="chart-title">渠道销售分析</div><div class="chart-box" id="chart5"></div></div>
+                <div class="chart-card"><div class="chart-title">优惠券效果对比</div><div class="chart-box" id="chart6"></div></div>
+                <div class="chart-card"><div class="chart-title">热销机型 TOP10</div><div class="chart-box" id="chart7"></div></div>
+                <div class="chart-card"><div class="chart-title">各品牌平均售价</div><div class="chart-box" id="chart8"></div></div>
+                <div class="chart-card"><div class="chart-title">品牌综合能力雷达</div><div class="chart-box" id="chart9"></div></div>
+            </div>
+        </div>
+    `;
+
+    // 并行请求所有数据
+    const [overview, brandSales, brandAmount, monthly, priceDist, channel, coupon, topModels, brandAvgPrice, brandScore] = await Promise.all([
+        get('/dashboard/overview'),
+        get('/dashboard/brand_sales'),
+        get('/dashboard/brand_amount'),
+        get('/dashboard/monthly_trend'),
+        get('/dashboard/price_distribution'),
+        get('/dashboard/channel_analysis'),
+        get('/dashboard/coupon_effect'),
+        get('/dashboard/top_models'),
+        get('/dashboard/brand_avg_price'),
+        get('/dashboard/brand_score')
+    ]);
+
+    // 渲染概览卡片
+    if (overview?.code === 200) {
+        const d = overview.data;
+        document.getElementById('overviewCards').innerHTML = `
+            <div class="stat-card"><div class="stat-label">总销售量</div><div class="stat-value">${formatNumber(d.total_volume)}</div></div>
+            <div class="stat-card"><div class="stat-label">总销售额(元)</div><div class="stat-value">${formatMoney(d.total_amount)}</div></div>
+            <div class="stat-card"><div class="stat-label">数据记录</div><div class="stat-value">${formatNumber(d.total_records)}</div></div>
+            <div class="stat-card"><div class="stat-label">覆盖品牌</div><div class="stat-value">${d.brand_count}</div></div>
+            <div class="stat-card"><div class="stat-label">平均服务评分</div><div class="stat-value">${d.avg_score}</div></div>
+            <div class="stat-card"><div class="stat-label">优惠券使用率</div><div class="stat-value">${d.coupon_rate}%</div></div>
+        `;
+    }
+
+    // 定义统一的图表颜色方案（深蓝色系，避免紫色和橙色）
+    const colors = ['#1a73e8', '#2196f3', '#00bcd4', '#009688', '#4caf50', '#8bc34a', '#0288d1', '#01579b', '#26a69a'];
+
+    // 等待布局渲染完成后再初始化图表
+    requestAnimationFrame(() => { requestAnimationFrame(() => {
+
+    if (brandSales?.code === 200) {
+        const c1 = createChart(document.getElementById('chart1'));
+        c1.setOption({
+            color: colors, tooltip: { trigger: 'axis' },
+            xAxis: { type: 'category', data: brandSales.data.brands, axisLabel: { rotate: 30, fontSize: 11, interval: 0 } },
+            yAxis: { type: 'value' },
+            series: [{ type: 'bar', data: brandSales.data.volumes, itemStyle: { borderRadius: [4,4,0,0] }, barMaxWidth: 36, colorBy: 'data' }],
+            grid: { left: 10, right: 10, bottom: 45, top: 14, containLabel: true }
+        });
+    }
+
+    if (brandAmount?.code === 200) {
+        const c2 = createChart(document.getElementById('chart2'));
+        c2.setOption({
+            color: colors, tooltip: { trigger: 'item', formatter: '{b}: ¥{c} ({d}%)' },
+            series: [{ type: 'pie', radius: ['35%', '65%'], data: brandAmount.data,
+                label: { formatter: '{b}\n{d}%', fontSize: 10 } }]
+        });
+    }
+
+    if (monthly?.code === 200) {
+        const c3 = createChart(document.getElementById('chart3'));
+        c3.setOption({
+            color: ['#1a73e8', '#00bcd4'], tooltip: { trigger: 'axis' },
+            legend: { data: ['销售量', '销售额(万)'], top: 0, right: 50, textStyle: { fontSize: 11 } },
+            xAxis: { type: 'category', data: monthly.data.months, axisLabel: { fontSize: 11 } },
+            yAxis: [{ type: 'value', name: '销售量' }, { type: 'value', name: '万元' }],
+            series: [
+                { name: '销售量', type: 'line', data: monthly.data.volumes, smooth: true, areaStyle: { opacity: 0.1 } },
+                { name: '销售额(万)', type: 'line', yAxisIndex: 1, data: monthly.data.amounts.map(v => Math.round(v/10000)), smooth: true, areaStyle: { opacity: 0.1 } }
+            ],
+            grid: { left: 10, right: 10, bottom: 24, top: 30, containLabel: true }
+        });
+    }
+
+    if (priceDist?.code === 200) {
+        const c4 = createChart(document.getElementById('chart4'));
+        c4.setOption({
+            color: ['#1a73e8', '#00bcd4'], tooltip: { trigger: 'axis' },
+            legend: { data: ['商品数', '销售量'], top: 0, right: 0, textStyle: { fontSize: 11 } },
+            xAxis: { type: 'category', data: priceDist.data.ranges },
+            yAxis: [
+                { type: 'value', name: '商品数', nameTextStyle: { fontSize: 11 } },
+                { type: 'value', name: '销售量', nameTextStyle: { fontSize: 11 } }
+            ],
+            series: [
+                { name: '商品数', type: 'bar', yAxisIndex: 0, data: priceDist.data.counts, barMaxWidth: 36, itemStyle: { borderRadius: [4,4,0,0] } },
+                { name: '销售量', type: 'bar', yAxisIndex: 1, data: priceDist.data.volumes, barMaxWidth: 36, itemStyle: { borderRadius: [4,4,0,0] } }
+            ],
+            grid: { left: 10, right: 10, bottom: 24, top: 30, containLabel: true }
+        });
+    }
+
+    if (channel?.code === 200) {
+        const c5 = createChart(document.getElementById('chart5'));
+        c5.setOption({
+            color: colors, tooltip: { trigger: 'item' },
+            series: [{ type: 'pie', radius: ['35%', '65%'],
+                data: channel.data.map(r => ({ name: r.name, value: r.volume })),
+                label: { formatter: '{b}\n{d}%', fontSize: 10 } }]
+        });
+    }
+
+    if (coupon?.code === 200) {
+        const c6 = createChart(document.getElementById('chart6'));
+        const labels = coupon.data.map(r => r.has_coupon === '是' ? '有优惠券' : '无优惠券');
+        c6.setOption({
+            color: ['#1a73e8', '#00bcd4'], tooltip: { trigger: 'axis' },
+            legend: { data: ['平均销量', '数据条数'], top: 0, right: 0, textStyle: { fontSize: 11 } },
+            xAxis: { type: 'category', data: labels },
+            yAxis: { type: 'value' },
+            series: [
+                { name: '平均销量', type: 'bar', data: coupon.data.map(r => r.avg_volume), barMaxWidth: 36, itemStyle: { borderRadius: [4,4,0,0] } },
+                { name: '数据条数', type: 'bar', data: coupon.data.map(r => r.count), barMaxWidth: 36, itemStyle: { borderRadius: [4,4,0,0] } }
+            ],
+            grid: { left: 10, right: 10, bottom: 24, top: 30, containLabel: true }
+        });
+    }
+
+    if (topModels?.code === 200) {
+        const c7 = createChart(document.getElementById('chart7'));
+        c7.setOption({
+            color: ['#1a73e8'], tooltip: { trigger: 'axis' },
+            xAxis: { type: 'value' },
+            yAxis: { type: 'category', data: [...topModels.data.models].reverse(), axisLabel: { fontSize: 11 } },
+            series: [{ type: 'bar', data: [...topModels.data.volumes].reverse(), barMaxWidth: 22,
+                itemStyle: { borderRadius: [0,4,4,0], color: function(params) { return colors[params.dataIndex % colors.length]; } } }],
+            grid: { left: 10, right: 20, top: 10, bottom: 24, containLabel: true }
+        });
+    }
+
+    if (brandAvgPrice?.code === 200) {
+        const c8 = createChart(document.getElementById('chart8'));
+        c8.setOption({
+            color: colors, tooltip: { trigger: 'axis', formatter: '{b}<br/>平均售价: ¥{c}' },
+            xAxis: { type: 'category', data: brandAvgPrice.data.brands, axisLabel: { rotate: 30, fontSize: 11, interval: 0 } },
+            yAxis: { type: 'value', axisLabel: { formatter: '¥{value}' } },
+            series: [{ type: 'bar', data: brandAvgPrice.data.prices, barMaxWidth: 36,
+                itemStyle: { borderRadius: [4,4,0,0], color: function(p) { return colors[p.dataIndex % colors.length]; } },
+                label: { show: true, position: 'top', fontSize: 10, formatter: '¥{c}' } }],
+            grid: { left: 10, right: 10, bottom: 45, top: 24, containLabel: true }
+        });
+    }
+
+    if (brandScore?.code === 200) {
+        const c9 = createChart(document.getElementById('chart9'));
+        const maxVol = Math.max(...brandScore.data.volumes);
+        const maxCmt = Math.max(...brandScore.data.comments);
+        const maxFav = Math.max(...brandScore.data.favorites);
+        const radarData = brandScore.data.brands.map((b, i) => ({
+            name: b,
+            value: [
+                brandScore.data.scores[i],
+                +(brandScore.data.volumes[i] / maxVol * 5).toFixed(2),
+                +(brandScore.data.comments[i] / maxCmt * 5).toFixed(2),
+                +(brandScore.data.favorites[i] / maxFav * 5).toFixed(2)
+            ]
+        }));
+        c9.setOption({
+            color: colors, tooltip: {},
+            legend: { data: brandScore.data.brands, top: 0, type: 'scroll', textStyle: { fontSize: 10 } },
+            radar: {
+                indicator: [
+                    { name: '服务评分', max: 5 },
+                    { name: '销量指数', max: 5 },
+                    { name: '评论指数', max: 5 },
+                    { name: '收藏指数', max: 5 }
+                ],
+                center: ['50%', '58%'], radius: '60%',
+                axisName: { color: '#666', fontSize: 11 }
+            },
+            series: [{ type: 'radar', data: radarData, areaStyle: { opacity: 0.1 } }]
+        });
+    }
+
+    window.addEventListener('resize', () => chartInstances.forEach(c => c.resize()));
+
+    }); });
+}
+
+
+/**
+ * ============================
+ * 页面2：销售数据管理
+ * ============================
+ */
+let salesPage = 1;
+async function renderSales() {
+    const content = document.getElementById('pageContent');
+    content.innerHTML = `
+        <div class="search-bar">
+            <label>品牌</label><select id="sBrand" onchange="searchSales()"><option value="">全部</option></select>
+            <label>渠道</label><select id="sChannel" onchange="searchSales()"><option value="">全部</option></select>
+            <label>价格区间</label><select id="sPriceRange" onchange="searchSales()"><option value="">全部</option><option value="低端">低端</option><option value="中端">中端</option><option value="高端">高端</option></select>
+            <label>优惠券</label><select id="sCoupon" onchange="searchSales()"><option value="">全部</option><option value="是">有券</option><option value="否">无券</option></select>
+            <label>型号</label><input type="text" id="sModel" placeholder="输入型号">
+            <label>起始日期</label><input type="date" id="sStartDate">
+            <label>结束日期</label><input type="date" id="sEndDate">
+            <button class="btn btn-primary" onclick="searchSales()">搜索</button>
+            <button class="btn btn-default" onclick="resetSalesSearch()">重置</button>
+            <button class="btn btn-success" onclick="showAddSales()">+ 新增</button>
+        </div>
+        <div class="card"><div class="table-wrap"><table id="salesTable"><thead><tr>
+            <th>产品ID</th><th>品牌</th><th>型号</th><th>售价</th><th>券后价</th><th>销售量</th><th>销售额</th><th>评论数</th><th>收藏数</th><th>销售日期</th><th>渠道</th><th>优惠券</th><th>服务评分</th><th>价格区间</th><th>操作</th>
+        </tr></thead><tbody id="salesBody"></tbody></table></div>
+        <div id="salesPagination"></div></div>
+        <!-- 新增/编辑弹窗 -->
+        <div class="modal-overlay" id="salesModal">
+            <div class="modal" style="width:600px">
+                <div class="modal-header"><h3 id="salesModalTitle">新增数据</h3><button class="modal-close" onclick="hideModal('salesModal')">&times;</button></div>
+                <div class="modal-body">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 16px">
+                    <div class="form-group"><label>产品ID</label><input type="text" id="sfProductId"></div>
+                    <div class="form-group"><label>品牌</label><input type="text" id="sfBrand"></div>
+                    <div class="form-group"><label>型号</label><input type="text" id="sfModel"></div>
+                    <div class="form-group"><label>售价</label><input type="number" id="sfPrice" step="0.01"></div>
+                    <div class="form-group"><label>券后价</label><input type="number" id="sfCouponPrice" step="0.01"></div>
+                    <div class="form-group"><label>销售量</label><input type="number" id="sfVolume"></div>
+                    <div class="form-group"><label>销售额</label><input type="number" id="sfAmount" step="0.01"></div>
+                    <div class="form-group"><label>评论数</label><input type="number" id="sfComments"></div>
+                    <div class="form-group"><label>收藏数</label><input type="number" id="sfFavorites"></div>
+                    <div class="form-group"><label>销售日期</label><input type="date" id="sfDate"></div>
+                    <div class="form-group"><label>渠道</label><select id="sfChannel"><option value="京东自营">京东自营</option><option value="京东POP">京东POP</option><option value="京东国际">京东国际</option><option value="品牌旗舰店">品牌旗舰店</option><option value="授权专卖店">授权专卖店</option></select></div>
+                    <div class="form-group"><label>优惠券</label><select id="sfCoupon"><option value="是">是</option><option value="否">否</option></select></div>
+                    <div class="form-group"><label>服务评分</label><input type="number" id="sfScore" step="0.1" min="0" max="5"></div>
+                    <div class="form-group"><label>价格区间</label><select id="sfPriceRange"><option value="低端">低端</option><option value="中端">中端</option><option value="高端">高端</option></select></div>
+                    </div>
+                </div>
+                <div class="modal-footer"><button class="btn btn-default" onclick="hideModal('salesModal')">取消</button><button class="btn btn-primary" onclick="saveSales()">保存</button></div>
+            </div>
+        </div>
+    `;
+
+    // 加载品牌和渠道选项
+    const [brandsRes, channelsRes] = await Promise.all([get('/sales/brands'), get('/sales/channels')]);
+    if (brandsRes?.code === 200) {
+        const sel = document.getElementById('sBrand');
+        brandsRes.data.forEach(b => { sel.innerHTML += `<option value="${b}">${b}</option>`; });
+    }
+    if (channelsRes?.code === 200) {
+        const sel = document.getElementById('sChannel');
+        channelsRes.data.forEach(c => { sel.innerHTML += `<option value="${c}">${c}</option>`; });
+    }
+
+    salesPage = 1;
+    loadSalesData();
+}
+
+async function loadSalesData() {
+    const params = new URLSearchParams({
+        page: salesPage, page_size: 10,
+        brand: document.getElementById('sBrand')?.value || '',
+        model: document.getElementById('sModel')?.value || '',
+        channel: document.getElementById('sChannel')?.value || '',
+        price_range: document.getElementById('sPriceRange')?.value || '',
+        has_coupon: document.getElementById('sCoupon')?.value || '',
+        start_date: document.getElementById('sStartDate')?.value || '',
+        end_date: document.getElementById('sEndDate')?.value || ''
+    });
+    const res = await get('/sales/list?' + params);
+    if (res?.code === 200) {
+        const { list, total, page, page_size } = res.data;
+        document.getElementById('salesBody').innerHTML = list.map(s => `<tr>
+            <td>${s.product_id}</td><td>${s.brand}</td><td>${s.model}</td>
+            <td>¥${formatMoney(s.price)}</td><td>¥${formatMoney(s.coupon_price)}</td>
+            <td>${formatNumber(s.sales_volume)}</td><td>¥${formatMoney(s.sales_amount)}</td>
+            <td>${formatNumber(s.comment_count)}</td><td>${formatNumber(s.favorite_count)}</td>
+            <td>${formatDate(s.sales_date)}</td><td>${s.channel}</td>
+            <td><span class="tag ${s.has_coupon === '是' ? 'tag-green' : 'tag-red'}">${s.has_coupon}</span></td>
+            <td>${s.service_score}</td><td><span class="tag tag-blue">${s.price_range}</span></td>
+            <td><button class="btn-link" onclick="editSales(${s.id})">编辑</button><button class="btn-link-danger" onclick="deleteSales(${s.id})">删除</button></td>
+        </tr>`).join('');
+        document.getElementById('salesPagination').innerHTML = renderPagination(total, page, page_size, 'goSalesPage');
+    }
+}
+
+function goSalesPage(p) { salesPage = p; loadSalesData(); }
+function searchSales() { salesPage = 1; loadSalesData(); }
+function resetSalesSearch() {
+    ['sBrand','sChannel','sPriceRange','sCoupon','sModel','sStartDate','sEndDate'].forEach(id => {
+        const el = document.getElementById(id); if (el) el.value = '';
+    });
+    searchSales();
+}
+
+let editingSalesId = null;
+function showAddSales() {
+    editingSalesId = null;
+    document.getElementById('salesModalTitle').textContent = '新增数据';
+    ['sfProductId','sfBrand','sfModel','sfPrice','sfCouponPrice','sfVolume','sfAmount','sfComments','sfFavorites','sfDate','sfScore'].forEach(id => {
+        document.getElementById(id).value = '';
+    });
+    showModal('salesModal');
+}
+
+async function editSales(id) {
+    const res = await get(`/sales/detail/${id}`);
+    if (res?.code === 200) {
+        editingSalesId = id;
+        const s = res.data;
+        document.getElementById('salesModalTitle').textContent = '编辑数据';
+        document.getElementById('sfProductId').value = s.product_id;
+        document.getElementById('sfBrand').value = s.brand;
+        document.getElementById('sfModel').value = s.model;
+        document.getElementById('sfPrice').value = s.price;
+        document.getElementById('sfCouponPrice').value = s.coupon_price;
+        document.getElementById('sfVolume').value = s.sales_volume;
+        document.getElementById('sfAmount').value = s.sales_amount;
+        document.getElementById('sfComments').value = s.comment_count;
+        document.getElementById('sfFavorites').value = s.favorite_count;
+        document.getElementById('sfDate').value = s.sales_date;
+        document.getElementById('sfChannel').value = s.channel;
+        document.getElementById('sfCoupon').value = s.has_coupon;
+        document.getElementById('sfScore').value = s.service_score;
+        document.getElementById('sfPriceRange').value = s.price_range;
+        showModal('salesModal');
+    }
+}
+
+async function saveSales() {
+    const data = {
+        product_id: document.getElementById('sfProductId').value,
+        brand: document.getElementById('sfBrand').value,
+        model: document.getElementById('sfModel').value,
+        price: parseFloat(document.getElementById('sfPrice').value) || 0,
+        coupon_price: parseFloat(document.getElementById('sfCouponPrice').value) || 0,
+        sales_volume: parseInt(document.getElementById('sfVolume').value) || 0,
+        sales_amount: parseFloat(document.getElementById('sfAmount').value) || 0,
+        comment_count: parseInt(document.getElementById('sfComments').value) || 0,
+        favorite_count: parseInt(document.getElementById('sfFavorites').value) || 0,
+        sales_date: document.getElementById('sfDate').value,
+        channel: document.getElementById('sfChannel').value,
+        has_coupon: document.getElementById('sfCoupon').value,
+        service_score: parseFloat(document.getElementById('sfScore').value) || 0,
+        price_range: document.getElementById('sfPriceRange').value
+    };
+    let res;
+    if (editingSalesId) {
+        data.id = editingSalesId;
+        res = await put('/sales/update', data);
+    } else {
+        res = await post('/sales/add', data);
+    }
+    if (res?.code === 200) { showMsg(res.msg); hideModal('salesModal'); loadSalesData(); }
+    else showMsg(res?.msg || '操作失败', 'error');
+}
+
+async function deleteSales(id) {
+    if (await showConfirm('确定要删除这条销售数据吗？')) {
+        const res = await del(`/sales/delete/${id}`);
+        if (res?.code === 200) { showMsg('删除成功'); loadSalesData(); }
+        else showMsg(res?.msg || '删除失败', 'error');
+    }
+}
+
+
+/**
+ * ============================
+ * 页面3：用户管理
+ * ============================
+ */
+let usersPage = 1;
+async function renderUsers() {
+    const content = document.getElementById('pageContent');
+    content.innerHTML = `
+        <div class="search-bar">
+            <label>用户名</label><input type="text" id="uSearch" placeholder="输入用户名">
+            <label>角色</label><select id="uRole"><option value="">全部</option></select>
+            <label>状态</label><select id="uStatus"><option value="">全部</option><option value="1">启用</option><option value="0">禁用</option></select>
+            <button class="btn btn-primary" onclick="searchUsers()">搜索</button>
+            <button class="btn btn-default" onclick="resetUserSearch()">重置</button>
+            <button class="btn btn-success" onclick="showAddUser()">+ 新增</button>
+        </div>
+        <div class="card"><div class="table-wrap"><table><thead><tr>
+            <th>ID</th><th>用户名</th><th>昵称</th><th>邮箱</th><th>手机号</th><th>角色</th><th>状态</th><th>创建时间</th><th>操作</th>
+        </tr></thead><tbody id="usersBody"></tbody></table></div>
+        <div id="usersPagination"></div></div>
+        <div class="modal-overlay" id="userModal">
+            <div class="modal">
+                <div class="modal-header"><h3 id="userModalTitle">新增用户</h3><button class="modal-close" onclick="hideModal('userModal')">&times;</button></div>
+                <div class="modal-body">
+                    <div class="form-group"><label>用户名</label><input type="text" id="ufUsername"></div>
+                    <div class="form-group"><label>密码</label><input type="password" id="ufPassword" placeholder="留空则不修改密码"></div>
+                    <div class="form-group"><label>昵称</label><input type="text" id="ufNickname"></div>
+                    <div class="form-group"><label>邮箱</label><input type="email" id="ufEmail"></div>
+                    <div class="form-group"><label>手机号</label><input type="text" id="ufPhone"></div>
+                    <div class="form-group"><label>角色</label><select id="ufRole"></select></div>
+                    <div class="form-group"><label>状态</label><select id="ufStatus"><option value="1">启用</option><option value="0">禁用</option></select></div>
+                </div>
+                <div class="modal-footer"><button class="btn btn-default" onclick="hideModal('userModal')">取消</button><button class="btn btn-primary" onclick="saveUser()">保存</button></div>
+            </div>
+        </div>
+    `;
+    // 加载角色列表到搜索和表单的下拉框
+    const rolesRes = await get('/role/all');
+    if (rolesRes?.code === 200) {
+        const opts = rolesRes.data.map(r => `<option value="${r.id}">${r.name}</option>`).join('');
+        document.getElementById('uRole').innerHTML = '<option value="">全部</option>' + opts;
+        document.getElementById('ufRole').innerHTML = opts;
+    }
+    usersPage = 1;
+    loadUsersData();
+}
+
+async function loadUsersData() {
+    const params = new URLSearchParams({
+        page: usersPage, page_size: 10,
+        username: document.getElementById('uSearch')?.value || '',
+        role_id: document.getElementById('uRole')?.value || '',
+        status: document.getElementById('uStatus')?.value || ''
+    });
+    const res = await get('/user/list?' + params);
+    if (res?.code === 200) {
+        const { list, total, page, page_size } = res.data;
+        document.getElementById('usersBody').innerHTML = list.map(u => `<tr>
+            <td>${u.id}</td><td>${u.username}</td><td>${u.nickname}</td><td>${u.email || '-'}</td><td>${u.phone || '-'}</td>
+            <td><span class="tag tag-blue">${u.role_name}</span></td>
+            <td><span class="status-tag ${u.status ? 'status-on' : 'status-off'}">${u.status ? '启用' : '禁用'}</span></td>
+            <td>${formatTime(u.create_time)}</td>
+            <td><button class="btn-link" onclick="editUser(${u.id})">编辑</button>${u.id !== 1 ? `<button class="btn-link-danger" onclick="deleteUser(${u.id})">删除</button>` : ''}</td>
+        </tr>`).join('');
+        document.getElementById('usersPagination').innerHTML = renderPagination(total, page, page_size, 'goUsersPage');
+    }
+}
+
+function goUsersPage(p) { usersPage = p; loadUsersData(); }
+function searchUsers() { usersPage = 1; loadUsersData(); }
+function resetUserSearch() { document.getElementById('uSearch').value = ''; document.getElementById('uRole').value = ''; document.getElementById('uStatus').value = ''; searchUsers(); }
+
+let editingUserId = null;
+function showAddUser() {
+    editingUserId = null;
+    document.getElementById('userModalTitle').textContent = '新增用户';
+    ['ufUsername','ufPassword','ufNickname','ufEmail','ufPhone'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('ufStatus').value = '1';
+    showModal('userModal');
+}
+
+async function editUser(id) {
+    const res = await get('/user/list?page=1&page_size=999');
+    if (res?.code === 200) {
+        const user = res.data.list.find(u => u.id === id);
+        if (user) {
+            editingUserId = id;
+            document.getElementById('userModalTitle').textContent = '编辑用户';
+            document.getElementById('ufUsername').value = user.username;
+            document.getElementById('ufPassword').value = '';
+            document.getElementById('ufNickname').value = user.nickname;
+            document.getElementById('ufEmail').value = user.email;
+            document.getElementById('ufPhone').value = user.phone;
+            document.getElementById('ufRole').value = user.role_id;
+            document.getElementById('ufStatus').value = user.status;
+            showModal('userModal');
+        }
+    }
+}
+
+async function saveUser() {
+    const data = {
+        username: document.getElementById('ufUsername').value,
+        nickname: document.getElementById('ufNickname').value,
+        email: document.getElementById('ufEmail').value,
+        phone: document.getElementById('ufPhone').value,
+        role_id: parseInt(document.getElementById('ufRole').value),
+        status: parseInt(document.getElementById('ufStatus').value)
+    };
+    const pwd = document.getElementById('ufPassword').value;
+    if (pwd) data.password = pwd;
+
+    let res;
+    if (editingUserId) { data.id = editingUserId; res = await put('/user/update', data); }
+    else { if (!pwd) { showMsg('新增用户需要填写密码', 'error'); return; } data.password = pwd; res = await post('/user/add', data); }
+    if (res?.code === 200) { showMsg(res.msg); hideModal('userModal'); loadUsersData(); }
+    else showMsg(res?.msg || '操作失败', 'error');
+}
+
+async function deleteUser(id) {
+    if (await showConfirm('确定要删除该用户吗？')) {
+        const res = await del(`/user/delete/${id}`);
+        if (res?.code === 200) { showMsg('删除成功'); loadUsersData(); }
+        else showMsg(res?.msg || '删除失败', 'error');
+    }
+}
+
+
+/**
+ * ============================
+ * 页面4：角色管理
+ * ============================
+ */
+let rolesPage = 1;
+async function renderRoles() {
+    const content = document.getElementById('pageContent');
+    content.innerHTML = `
+        <div class="search-bar">
+            <label>角色名称</label><input type="text" id="rSearch" placeholder="输入角色名称">
+            <button class="btn btn-primary" onclick="searchRoles()">搜索</button>
+            <button class="btn btn-default" onclick="document.getElementById('rSearch').value='';searchRoles()">重置</button>
+            <button class="btn btn-success" onclick="showAddRole()">+ 新增</button>
+        </div>
+        <div class="card"><div class="table-wrap"><table><thead><tr>
+            <th>ID</th><th>角色名称</th><th>描述</th><th>状态</th><th>创建时间</th><th>操作</th>
+        </tr></thead><tbody id="rolesBody"></tbody></table></div>
+        <div id="rolesPagination"></div></div>
+        <!-- 角色编辑弹窗 -->
+        <div class="modal-overlay" id="roleModal">
+            <div class="modal">
+                <div class="modal-header"><h3 id="roleModalTitle">新增角色</h3><button class="modal-close" onclick="hideModal('roleModal')">&times;</button></div>
+                <div class="modal-body">
+                    <div class="form-group"><label>角色名称</label><input type="text" id="rfName"></div>
+                    <div class="form-group"><label>描述</label><textarea id="rfDesc"></textarea></div>
+                    <div class="form-group"><label>状态</label><select id="rfStatus"><option value="1">启用</option><option value="0">禁用</option></select></div>
+                </div>
+                <div class="modal-footer"><button class="btn btn-default" onclick="hideModal('roleModal')">取消</button><button class="btn btn-primary" onclick="saveRole()">保存</button></div>
+            </div>
+        </div>
+        <!-- 菜单分配弹窗 -->
+        <div class="modal-overlay" id="assignMenuModal">
+            <div class="modal">
+                <div class="modal-header"><h3>分配菜单</h3><button class="modal-close" onclick="hideModal('assignMenuModal')">&times;</button></div>
+                <div class="modal-body" id="menuTreeContainer"></div>
+                <div class="modal-footer"><button class="btn btn-default" onclick="hideModal('assignMenuModal')">取消</button><button class="btn btn-primary" onclick="saveAssignMenus()">保存</button></div>
+            </div>
+        </div>
+    `;
+    rolesPage = 1;
+    loadRolesData();
+}
+
+async function loadRolesData() {
+    const params = new URLSearchParams({ page: rolesPage, page_size: 10, name: document.getElementById('rSearch')?.value || '' });
+    const res = await get('/role/list?' + params);
+    if (res?.code === 200) {
+        const { list, total, page, page_size } = res.data;
+        document.getElementById('rolesBody').innerHTML = list.map(r => `<tr>
+            <td>${r.id}</td><td>${r.name}</td><td>${r.description || '-'}</td>
+            <td><span class="status-tag ${r.status ? 'status-on' : 'status-off'}">${r.status ? '启用' : '禁用'}</span></td>
+            <td>${formatTime(r.create_time)}</td>
+            <td>
+                <button class="btn-link" onclick="editRole(${r.id})">编辑</button>
+                <button class="btn-link" onclick="showAssignMenus(${r.id})">分配菜单</button>
+                ${r.id > 2 ? `<button class="btn-link-danger" onclick="deleteRole(${r.id})">删除</button>` : ''}
+            </td>
+        </tr>`).join('');
+        document.getElementById('rolesPagination').innerHTML = renderPagination(total, page, page_size, 'goRolesPage');
+    }
+}
+
+function goRolesPage(p) { rolesPage = p; loadRolesData(); }
+function searchRoles() { rolesPage = 1; loadRolesData(); }
+
+let editingRoleId = null;
+function showAddRole() {
+    editingRoleId = null;
+    document.getElementById('roleModalTitle').textContent = '新增角色';
+    document.getElementById('rfName').value = '';
+    document.getElementById('rfDesc').value = '';
+    document.getElementById('rfStatus').value = '1';
+    showModal('roleModal');
+}
+
+async function editRole(id) {
+    const res = await get('/role/list?page=1&page_size=999');
+    if (res?.code === 200) {
+        const role = res.data.list.find(r => r.id === id);
+        if (role) {
+            editingRoleId = id;
+            document.getElementById('roleModalTitle').textContent = '编辑角色';
+            document.getElementById('rfName').value = role.name;
+            document.getElementById('rfDesc').value = role.description;
+            document.getElementById('rfStatus').value = role.status;
+            showModal('roleModal');
+        }
+    }
+}
+
+async function saveRole() {
+    const data = { name: document.getElementById('rfName').value, description: document.getElementById('rfDesc').value, status: parseInt(document.getElementById('rfStatus').value) };
+    let res;
+    if (editingRoleId) { data.id = editingRoleId; res = await put('/role/update', data); }
+    else { res = await post('/role/add', data); }
+    if (res?.code === 200) { showMsg(res.msg); hideModal('roleModal'); loadRolesData(); }
+    else showMsg(res?.msg || '操作失败', 'error');
+}
+
+async function deleteRole(id) {
+    if (await showConfirm('确定要删除该角色吗？')) {
+        const res = await del(`/role/delete/${id}`);
+        if (res?.code === 200) { showMsg('删除成功'); loadRolesData(); }
+        else showMsg(res?.msg || '删除失败', 'error');
+    }
+}
+
+let assigningRoleId = null;
+async function showAssignMenus(roleId) {
+    assigningRoleId = roleId;
+    // 并行加载菜单树和已分配菜单
+    const [treeRes, assignedRes] = await Promise.all([get('/menu/tree'), get(`/role/menus/${roleId}`)]);
+    if (treeRes?.code === 200) {
+        const assigned = assignedRes?.code === 200 ? assignedRes.data : [];
+        const container = document.getElementById('menuTreeContainer');
+        // 渲染菜单树（隐藏"菜单管理"项）
+        container.innerHTML = renderMenuTree(treeRes.data, assigned);
+        showModal('assignMenuModal');
+    }
+}
+
+function renderMenuTree(menus, assigned) {
+    let html = '';
+    menus.forEach(m => {
+        // 隐藏菜单管理选项（需求12）
+        if (m.path === '/menus') return;
+        const checked = assigned.includes(m.id) ? 'checked' : '';
+        html += `<div class="menu-tree-item"><label><input type="checkbox" value="${m.id}" ${checked}> ${m.name}</label>`;
+        if (m.children && m.children.length) {
+            html += `<div class="menu-tree-children">${renderMenuTree(m.children, assigned)}</div>`;
+        }
+        html += '</div>';
+    });
+    return html;
+}
+
+async function saveAssignMenus() {
+    const checkboxes = document.querySelectorAll('#menuTreeContainer input[type="checkbox"]:checked');
+    const menuIds = Array.from(checkboxes).map(cb => parseInt(cb.value));
+    const res = await post('/role/assign_menus', { role_id: assigningRoleId, menu_ids: menuIds });
+    if (res?.code === 200) { showMsg('菜单分配成功'); hideModal('assignMenuModal'); }
+    else showMsg(res?.msg || '分配失败', 'error');
+}
+
+
+/**
+ * ============================
+ * 页面5：菜单管理
+ * ============================
+ */
+let menusPage = 1;
+async function renderMenus() {
+    const content = document.getElementById('pageContent');
+    content.innerHTML = `
+        <div class="search-bar">
+            <label>菜单名称</label><input type="text" id="mSearch" placeholder="输入菜单名称">
+            <button class="btn btn-primary" onclick="searchMenus()">搜索</button>
+            <button class="btn btn-default" onclick="document.getElementById('mSearch').value='';searchMenus()">重置</button>
+            <button class="btn btn-success" onclick="showAddMenu()">+ 新增</button>
+        </div>
+        <div class="card"><div class="table-wrap"><table><thead><tr>
+            <th>ID</th><th>菜单名称</th><th>路径</th><th>图标</th><th>父级ID</th><th>排序</th><th>状态</th><th>操作</th>
+        </tr></thead><tbody id="menusBody"></tbody></table></div>
+        <div id="menusPagination"></div></div>
+        <div class="modal-overlay" id="menuModal">
+            <div class="modal">
+                <div class="modal-header"><h3 id="menuModalTitle">新增菜单</h3><button class="modal-close" onclick="hideModal('menuModal')">&times;</button></div>
+                <div class="modal-body">
+                    <div class="form-group"><label>菜单名称</label><input type="text" id="mfName"></div>
+                    <div class="form-group"><label>路径</label><input type="text" id="mfPath"></div>
+                    <div class="form-group"><label>图标</label><input type="text" id="mfIcon" placeholder="如 el-icon-s-home"></div>
+                    <div class="form-group"><label>父级菜单ID</label><input type="number" id="mfParentId" value="0"></div>
+                    <div class="form-group"><label>排序</label><input type="number" id="mfSort" value="0"></div>
+                    <div class="form-group"><label>状态</label><select id="mfStatus"><option value="1">显示</option><option value="0">隐藏</option></select></div>
+                </div>
+                <div class="modal-footer"><button class="btn btn-default" onclick="hideModal('menuModal')">取消</button><button class="btn btn-primary" onclick="saveMenu()">保存</button></div>
+            </div>
+        </div>
+    `;
+    menusPage = 1;
+    loadMenusData();
+}
+
+async function loadMenusData() {
+    const params = new URLSearchParams({ page: menusPage, page_size: 10, name: document.getElementById('mSearch')?.value || '' });
+    const res = await get('/menu/list?' + params);
+    if (res?.code === 200) {
+        const { list, total, page, page_size } = res.data;
+        document.getElementById('menusBody').innerHTML = list.map(m => `<tr>
+            <td>${m.id}</td><td>${m.name}</td><td>${m.path || '-'}</td><td>${m.icon || '-'}</td>
+            <td>${m.parent_id || '顶级'}</td><td>${m.sort_order}</td>
+            <td><span class="status-tag ${m.status ? 'status-on' : 'status-off'}">${m.status ? '显示' : '隐藏'}</span></td>
+            <td><button class="btn-link" onclick="editMenu(${m.id})">编辑</button><button class="btn-link-danger" onclick="deleteMenu(${m.id})">删除</button></td>
+        </tr>`).join('');
+        document.getElementById('menusPagination').innerHTML = renderPagination(total, page, page_size, 'goMenusPage');
+    }
+}
+
+function goMenusPage(p) { menusPage = p; loadMenusData(); }
+function searchMenus() { menusPage = 1; loadMenusData(); }
+
+let editingMenuId = null;
+function showAddMenu() {
+    editingMenuId = null;
+    document.getElementById('menuModalTitle').textContent = '新增菜单';
+    ['mfName','mfPath','mfIcon'].forEach(id => document.getElementById(id).value = '');
+    document.getElementById('mfParentId').value = '0';
+    document.getElementById('mfSort').value = '0';
+    document.getElementById('mfStatus').value = '1';
+    showModal('menuModal');
+}
+
+async function editMenu(id) {
+    const res = await get('/menu/list?page=1&page_size=999');
+    if (res?.code === 200) {
+        const menu = res.data.list.find(m => m.id === id);
+        if (menu) {
+            editingMenuId = id;
+            document.getElementById('menuModalTitle').textContent = '编辑菜单';
+            document.getElementById('mfName').value = menu.name;
+            document.getElementById('mfPath').value = menu.path;
+            document.getElementById('mfIcon').value = menu.icon;
+            document.getElementById('mfParentId').value = menu.parent_id;
+            document.getElementById('mfSort').value = menu.sort_order;
+            document.getElementById('mfStatus').value = menu.status;
+            showModal('menuModal');
+        }
+    }
+}
+
+async function saveMenu() {
+    const data = {
+        name: document.getElementById('mfName').value,
+        path: document.getElementById('mfPath').value,
+        icon: document.getElementById('mfIcon').value,
+        parent_id: parseInt(document.getElementById('mfParentId').value) || 0,
+        sort_order: parseInt(document.getElementById('mfSort').value) || 0,
+        status: parseInt(document.getElementById('mfStatus').value)
+    };
+    let res;
+    if (editingMenuId) { data.id = editingMenuId; res = await put('/menu/update', data); }
+    else { res = await post('/menu/add', data); }
+    if (res?.code === 200) { showMsg(res.msg); hideModal('menuModal'); loadMenusData(); }
+    else showMsg(res?.msg || '操作失败', 'error');
+}
+
+async function deleteMenu(id) {
+    if (await showConfirm('确定要删除该菜单吗？')) {
+        const res = await del(`/menu/delete/${id}`);
+        if (res?.code === 200) { showMsg('删除成功'); loadMenusData(); }
+        else showMsg(res?.msg || '删除失败', 'error');
+    }
+}
+
+
+/**
+ * ============================
+ * 页面6：个人中心
+ * ============================
+ */
+async function renderProfile() {
+    const content = document.getElementById('pageContent');
+    content.innerHTML = `
+        <div style="max-width:600px;margin:0 auto">
+            <div class="card">
+                <div class="card-title">个人信息</div>
+                <div class="avatar-upload">
+                    <div class="avatar-preview" onclick="document.getElementById('avatarInput').click()" id="profileAvatar">
+                        <span class="placeholder">点击上传</span>
+                    </div>
+                    <input type="file" id="avatarInput" accept="image/*" style="display:none" onchange="uploadAvatar(this)">
+                    <div><p style="font-size:13px;color:var(--text-secondary)">点击头像更换，支持jpg/png格式</p></div>
+                </div>
+                <div class="form-group" style="margin-top:20px"><label>用户名</label><input type="text" id="pUsername" disabled></div>
+                <div class="form-group"><label>昵称</label><input type="text" id="pNickname"></div>
+                <div class="form-group"><label>邮箱</label><input type="email" id="pEmail"></div>
+                <div class="form-group"><label>手机号</label><input type="text" id="pPhone"></div>
+                <button class="btn btn-primary" onclick="saveProfile()">保存修改</button>
+            </div>
+            <div class="card">
+                <div class="card-title">修改密码</div>
+                <div class="form-group"><label>原密码</label><input type="password" id="pOldPwd"></div>
+                <div class="form-group"><label>新密码</label><input type="password" id="pNewPwd"></div>
+                <div class="form-group"><label>确认新密码</label><input type="password" id="pNewPwd2"></div>
+                <button class="btn btn-primary" onclick="changePassword()">修改密码</button>
+            </div>
+        </div>
+    `;
+    // 加载当前用户信息填充表单
+    const res = await get('/auth/info');
+    if (res?.code === 200) {
+        const u = res.data;
+        document.getElementById('pUsername').value = u.username;
+        document.getElementById('pNickname').value = u.nickname;
+        document.getElementById('pEmail').value = u.email;
+        document.getElementById('pPhone').value = u.phone;
+        if (u.avatar) {
+            document.getElementById('profileAvatar').innerHTML = `<img src="${BASE_URL}${u.avatar}" alt="头像">`;
+        }
+    }
+}
+
+async function uploadAvatar(input) {
+    if (!input.files[0]) return;
+    const formData = new FormData();
+    formData.append('file', input.files[0]);
+    const res = await upload('/auth/avatar', formData);
+    if (res?.code === 200) {
+        showMsg('头像上传成功');
+        document.getElementById('profileAvatar').innerHTML = `<img src="${BASE_URL}${res.data.avatar}" alt="头像">`;
+        // 同步更新顶部头像
+        const user = getCurrentUser();
+        if (user) { user.avatar = res.data.avatar; localStorage.setItem('user', JSON.stringify(user)); updateHeaderAvatar(user); }
+    } else {
+        showMsg(res?.msg || '上传失败', 'error');
+    }
+}
+
+async function saveProfile() {
+    const data = {
+        nickname: document.getElementById('pNickname').value,
+        email: document.getElementById('pEmail').value,
+        phone: document.getElementById('pPhone').value
+    };
+    const res = await put('/auth/profile', data);
+    if (res?.code === 200) {
+        showMsg('修改成功');
+        localStorage.setItem('user', JSON.stringify(res.data));
+        document.getElementById('headerName').textContent = res.data.nickname || res.data.username;
+    } else showMsg(res?.msg || '修改失败', 'error');
+}
+
+async function changePassword() {
+    const oldPwd = document.getElementById('pOldPwd').value;
+    const newPwd = document.getElementById('pNewPwd').value;
+    const newPwd2 = document.getElementById('pNewPwd2').value;
+    if (!oldPwd || !newPwd) { showMsg('请填写完整的密码信息', 'error'); return; }
+    if (newPwd !== newPwd2) { showMsg('两次输入的新密码不一致', 'error'); return; }
+
+    const res = await put('/auth/password', { old_password: oldPwd, new_password: newPwd });
+    if (res?.code === 200) {
+        showMsg('密码修改成功，请重新登录');
+        setTimeout(() => logout(), 1500);
+    } else showMsg(res?.msg || '修改失败', 'error');
+}
+
+
+/**
+ * ============================
+ * 数据大屏页面（3个大屏）
+ * ============================
+ */
+</script>
+<!-- 大屏页面JS单独文件 -->
+<script src="/static/js/screens.js"></script>
+</body>
+</html>
